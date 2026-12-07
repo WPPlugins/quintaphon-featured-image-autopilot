@@ -4,7 +4,7 @@
  *
  * Runs on every request type (admin, REST, front end, cron), because posts are saved everywhere.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -39,7 +39,7 @@ final class QP_IFI_Auto {
 			return;
 		}
 		$presets = QP_IFI_Options::presets();
-		if ( ! $presets['rules'] && ! $presets['first_image'] ) {
+		if ( ! $presets['rules'] && ! $presets['first_image'] && ! $presets['fallback'] ) {
 			return;
 		}
 		$current = get_post_meta( $post->ID, '_thumbnail_id', true );
@@ -47,9 +47,82 @@ final class QP_IFI_Auto {
 			return;
 		}
 		$image = self::pick( $post, $presets );
+		if ( ! $image && $presets['fallback'] && ! QP_IFI_Options::has_valid_thumbnail( $post->ID ) && 'publish' === $post->post_status ) {
+			$image = QP_IFI_Fallback::create( $post, $presets );
+		}
 		if ( $image && (int) $current !== $image ) {
 			set_post_thumbnail( $post, $image );
 		}
+	}
+
+	/**
+	 * Step by step account of what a save would do for a post, for "Test a post".
+	 *
+	 * @param WP_Post $post    Post.
+	 * @param array   $presets Presets.
+	 * @return array steps (each: label, state ok|skip|off|none, text, image, rule), image, current, changes.
+	 */
+	public static function explain( $post, $presets ) {
+		$steps   = array();
+		$current = (int) get_post_meta( $post->ID, '_thumbnail_id', true );
+		$winner  = 0;
+
+		// First content image.
+		if ( ! $presets['first_image'] ) {
+			$steps[] = array( 'first', 'off', 0, null );
+		} elseif ( $presets['first_image_types'] && ! in_array( $post->post_type, $presets['first_image_types'], true ) ) {
+			$steps[] = array( 'first', 'skip', 0, null );
+		} else {
+			$found   = self::first_content_image( $post->post_content );
+			$steps[] = array( 'first', $found ? 'ok' : 'none', $found, null );
+			$winner  = $found;
+		}
+
+		$kinds = array(
+			'custom'    => array(),
+			'post_tag'  => array(),
+			'category'  => array(),
+			'author'    => array(),
+			'post_type' => array(),
+		);
+		foreach ( $presets['rules'] as $rule ) {
+			if ( 'author' === $rule['type'] || 'post_type' === $rule['type'] ) {
+				$kinds[ $rule['type'] ][] = $rule;
+				continue;
+			}
+			$tax = substr( $rule['type'], 4 );
+			$kinds[ 'post_tag' === $tax || 'category' === $tax ? $tax : 'custom' ][] = $rule;
+		}
+		$terms = array();
+		foreach ( $kinds as $kind => $rules ) {
+			$hit = null;
+			foreach ( $rules as $rule ) {
+				if ( self::matches( $post, $rule, $terms ) && QP_IFI_Options::is_image( $rule['image'] ) ) {
+					$hit = $rule;
+					break;
+				}
+			}
+			if ( $winner ) {
+				$steps[] = array( $kind, $hit ? 'skip' : 'none', $hit ? (int) $hit['image'] : 0, $hit );
+			} else {
+				$steps[] = array( $kind, $hit ? 'ok' : 'none', $hit ? (int) $hit['image'] : 0, $hit );
+				if ( $hit ) {
+					$winner = (int) $hit['image'];
+				}
+			}
+		}
+
+		$has = QP_IFI_Options::has_valid_thumbnail( $post->ID );
+		if ( ! $winner ) {
+			$steps[] = array( 'fallback', $presets['fallback'] ? ( $has ? 'skip' : 'ok' ) : 'off', 0, null );
+		}
+		$changes = $winner ? ( ( ! $has || $presets['overwrite'] ) && $winner !== $current ) : ( $presets['fallback'] && ! $has );
+		return array(
+			'steps'   => $steps,
+			'image'   => $winner,
+			'current' => $has ? $current : 0,
+			'changes' => $changes,
+		);
 	}
 
 	/**

@@ -2,7 +2,7 @@
 /**
  * Dashboard numbers: coverage of featured images on published content, cached for ten minutes.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -103,7 +103,7 @@ final class QP_IFI_Stats {
 	 */
 	public static function get() {
 		$stats = get_transient( QP_IFI_Options::STATS );
-		if ( ! is_array( $stats ) || ! isset( $stats['types'], $stats['coverage'] ) ) {
+		if ( ! is_array( $stats ) || ! isset( $stats['types'], $stats['coverage'], $stats['cats'] ) ) {
 			$stats = self::compute();
 			set_transient( QP_IFI_Options::STATS, $stats, 10 * MINUTE_IN_SECONDS );
 		}
@@ -144,6 +144,7 @@ final class QP_IFI_Stats {
 			'types'    => array(),
 			'rules'    => 0,
 			'auto'     => false,
+			'cats'     => array(),
 		);
 		foreach ( $types as $slug => $obj ) {
 			$counts = wp_count_posts( $slug );
@@ -169,6 +170,16 @@ final class QP_IFI_Stats {
 		);
 
 		$out['coverage'] = self::coverage( $out['with'], $out['total'] );
+
+		if ( isset( $types['post'] ) ) {
+			// Published posts without a usable featured image, per category, the ten largest. Cached by the caller.
+			$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				"SELECT tt.term_id AS id, COUNT(DISTINCT p.ID) AS n FROM {$wpdb->posts} p INNER JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'category' WHERE p.post_status = 'publish' AND p.post_type = 'post' AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} a ON a.ID = CAST(m.meta_value AS UNSIGNED) AND a.post_type = 'attachment' WHERE m.post_id = p.ID AND m.meta_key = '_thumbnail_id') GROUP BY tt.term_id ORDER BY n DESC LIMIT 10"
+			);
+			foreach ( (array) $rows as $row ) {
+				$out['cats'][ (int) $row->id ] = (int) $row->n;
+			}
+		}
 
 		$presets      = QP_IFI_Options::presets();
 		$out['rules'] = count( $presets['rules'] );

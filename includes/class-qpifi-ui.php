@@ -2,7 +2,7 @@
 /**
  * Shared UI pieces: icons, brand mark, the app shell and small markup helpers.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -147,6 +147,8 @@ final class QP_IFI_UI {
 			'aria-label'       => true,
 			'aria-hidden'      => true,
 			'aria-current'     => true,
+			'aria-controls'    => true,
+			'aria-expanded'    => true,
 			'aria-describedby' => true,
 			'aria-live'        => true,
 			'role'             => true,
@@ -160,8 +162,9 @@ final class QP_IFI_UI {
 		$allowed['form']     = array_merge(
 			$common,
 			array(
-				'method' => true,
-				'action' => true,
+				'method'  => true,
+				'action'  => true,
+				'enctype' => true,
 			)
 		);
 		$allowed['input']    = array_merge(
@@ -172,6 +175,8 @@ final class QP_IFI_UI {
 				'form'        => true,
 				'min'         => true,
 				'max'         => true,
+				'accept'      => true,
+				'maxlength'   => true,
 			)
 		);
 		$allowed['select']   = array_merge( $common, array( 'form' => true ) );

@@ -3,7 +3,7 @@
  * Featured image column and "Without featured image" view on post lists, the "Featured image for"
  * column and the bulk shortcut in the media library.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;

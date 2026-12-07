@@ -1,4 +1,4 @@
-/* Featured Image Autopilot: shared behaviour of the plugin pages (confirm dialog, toasts, unsaved changes bar). */
+/* Thumbrule: shared behaviour of the plugin pages (confirm dialog, toasts, unsaved changes bar). */
 (function () {
 	'use strict';
 
@@ -15,8 +15,30 @@
 		return node;
 	}
 
+	/* Collapsible sidebar */
+	var app = document.getElementById('qpifi-app');
+	var collapseBtn = document.getElementById('qpifi-collapse');
+	function setSide(collapsed, save) {
+		app.classList.toggle('is-collapsed', collapsed);
+		document.body.classList.toggle('qpifi-collapsed', collapsed);
+		collapseBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+		collapseBtn.setAttribute('aria-label', collapsed ? (i18n.expand || 'Expand sidebar') : (i18n.collapse || 'Collapse sidebar'));
+		collapseBtn.title = collapsed ? (i18n.expand || 'Expand sidebar') : '';
+		app.querySelectorAll('.qpifi-side [data-tip]').forEach(function (node) {
+			if (collapsed) { node.title = node.getAttribute('data-tip'); } else { node.removeAttribute('title'); }
+		});
+		if (save && window.setUserSetting) { window.setUserSetting('qpifi_side', collapsed ? 'on' : 'off'); }
+	}
+	if (app && collapseBtn) {
+		setSide(app.classList.contains('is-collapsed'), false);
+		collapseBtn.addEventListener('click', function () {
+			setSide(!app.classList.contains('is-collapsed'), true);
+		});
+	}
+
 	/* Toasts */
 	QPIFI.toast = function (text, kind) {
+		kind = kind || 'info';
 		var box = document.querySelector('.qpifi-toasts');
 		if (!box) {
 			box = el('div', 'qpifi-toasts');
@@ -24,13 +46,40 @@
 			document.body.appendChild(box);
 		}
 		box.classList.toggle('is-raised', !!(bar && !bar.hidden));
-		var toast = el('div', 'qpifi-toast' + (kind ? ' is-' + kind : ''));
-		toast.textContent = text;
-		box.appendChild(toast);
-		setTimeout(function () {
+		var key = kind + '|' + text;
+		var same = [].slice.call(box.children).filter(function (x) { return x.getAttribute('data-msg') === key; })[0];
+		var toast = same || el('div', 'qpifi-toast is-' + kind);
+
+		function close() {
+			clearTimeout(toast.qpifiTimer);
 			toast.classList.add('is-leaving');
-			setTimeout(function () { toast.remove(); }, 320);
-		}, 4000);
+			setTimeout(function () { toast.remove(); }, 180);
+		}
+
+		if (same) {
+			toast.classList.remove('is-bump');
+			void toast.offsetWidth;
+			toast.classList.add('is-bump');
+		} else {
+			toast.setAttribute('data-msg', key);
+			toast.setAttribute('role', 'error' === kind ? 'alert' : 'status');
+			var icon = el('span', 'qpifi-toast-icon');
+			icon.innerHTML = 'ok' === kind ? (i18n.okIcon || '') : ('error' === kind ? (i18n.alertIcon || '') : (i18n.infoIcon || ''));
+			var msg = el('span', 'qpifi-toast-text');
+			msg.textContent = text;
+			var x = el('button', 'qpifi-toast-close');
+			x.type = 'button';
+			x.setAttribute('aria-label', i18n.dismiss || 'Dismiss');
+			x.innerHTML = i18n.closeIcon || '';
+			x.addEventListener('click', close);
+			toast.appendChild(icon);
+			toast.appendChild(msg);
+			toast.appendChild(x);
+			box.appendChild(toast);
+			while (box.children.length > 3) { box.firstElementChild.remove(); }
+		}
+		clearTimeout(toast.qpifiTimer);
+		toast.qpifiTimer = setTimeout(close, 'error' === kind ? 6000 : 4500);
 	};
 
 	/* Confirm dialog. Resolves true on OK. */
@@ -135,6 +184,29 @@
 			document.body.appendChild(bar);
 		}
 		bar.hidden = false;
+		document.body.classList.add('qpifi-has-savebar');
+		fitBar();
+	}
+
+	/* Line the bar up with the cards in the content column. */
+	function fitBar() {
+		var content = document.querySelector('.qpifi-content');
+		if (!bar || bar.hidden || !content || window.innerWidth <= 782) {
+			if (bar) { bar.style.left = ''; bar.style.width = ''; }
+			return;
+		}
+		var r = content.getBoundingClientRect();
+		var cs = window.getComputedStyle(content);
+		var left = r.left + parseFloat(cs.paddingLeft);
+		var width = r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+		bar.style.left = left + 'px';
+		bar.style.width = width + 'px';
+		bar.style.maxWidth = 'none';
+	}
+	window.addEventListener('resize', fitBar);
+	if (window.ResizeObserver) {
+		var watched = document.querySelector('.qpifi-content');
+		if (watched) { new ResizeObserver(fitBar).observe(watched); }
 	}
 
 	QPIFI.markDirty = function () {
@@ -196,6 +268,28 @@
 				leaving = true;
 				trigger.form.submit();
 			}
+		});
+	});
+
+	/* Selects that send their GET form on change. */
+	document.querySelectorAll('select[data-qpifi-autosubmit]').forEach(function (select) {
+		select.addEventListener('change', function () { if (select.form) { select.form.submit(); } });
+	});
+
+	/* "Select all" boxes. */
+	document.querySelectorAll('input[data-qpifi-check-all]').forEach(function (all) {
+		var group = all.getAttribute('data-qpifi-check-all');
+		var boxes = function () { return document.querySelectorAll('input[data-qpifi-check="' + group + '"]'); };
+		all.addEventListener('change', function () {
+			boxes().forEach(function (box) { box.checked = all.checked; });
+		});
+		boxes().forEach(function (box) {
+			box.addEventListener('change', function () {
+				var list = Array.prototype.slice.call(boxes());
+				var on = list.filter(function (b) { return b.checked; }).length;
+				all.checked = on === list.length;
+				all.indeterminate = on > 0 && on < list.length;
+			});
 		});
 	});
 

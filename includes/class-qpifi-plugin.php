@@ -2,7 +2,7 @@
 /**
  * Bootstrap: wires the parts together and handles activation.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -32,6 +32,7 @@ final class QP_IFI_Plugin {
 			QP_IFI_Columns::init();
 			QP_IFI_Bulk::init();
 			QP_IFI_Presets::init();
+			QP_IFI_Helper::init();
 			QP_IFI_Settings::init();
 		}
 	}

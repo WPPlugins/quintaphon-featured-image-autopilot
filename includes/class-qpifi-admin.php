@@ -2,7 +2,7 @@
 /**
  * Admin menu, plugin page assets, the shared app shell, and the plugin row link.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -62,6 +62,14 @@ final class QP_IFI_Admin {
 				'cap'   => $access,
 				'group' => 'manage',
 			),
+			'helper'    => array(
+				'slug'  => QPIFI_SLUG . '-helper',
+				'label' => __( 'Rule Helper', 'quintaphon-featured-image-autopilot' ),
+				'icon'  => 'clipboard',
+				'desc'  => __( 'Find terms without a rule, match logos to terms, test a post and move rules in and out as CSV.', 'quintaphon-featured-image-autopilot' ),
+				'cap'   => $access,
+				'group' => 'manage',
+			),
 			'settings'  => array(
 				'slug'  => QPIFI_SLUG . '-settings',
 				'label' => __( 'Columns & Preferences', 'quintaphon-featured-image-autopilot' ),
@@ -105,11 +113,12 @@ final class QP_IFI_Admin {
 			'dashboard' => array( 'QP_IFI_Dashboard', 'render' ),
 			'bulk'      => array( 'QP_IFI_Bulk', 'render' ),
 			'presets'   => array( 'QP_IFI_Presets', 'render' ),
+			'helper'    => array( 'QP_IFI_Helper', 'render' ),
 			'settings'  => array( 'QP_IFI_Settings', 'render' ),
 		);
 
 		add_menu_page(
-			__( 'Featured Image Autopilot: Dashboard', 'quintaphon-featured-image-autopilot' ),
+			__( 'Thumbrule: Dashboard', 'quintaphon-featured-image-autopilot' ),
 			__( 'Featured Images', 'quintaphon-featured-image-autopilot' ),
 			$pages['dashboard']['cap'],
 			QPIFI_SLUG,
@@ -119,7 +128,7 @@ final class QP_IFI_Admin {
 
 		foreach ( $pages as $key => $page ) {
 			/* translators: %s: page name, for example Bulk Manager. */
-			$title               = sprintf( __( 'Featured Image Autopilot: %s', 'quintaphon-featured-image-autopilot' ), $page['label'] );
+			$title               = sprintf( __( 'Thumbrule: %s', 'quintaphon-featured-image-autopilot' ), $page['label'] );
 			self::$hooks[ $key ] = (string) add_submenu_page( QPIFI_SLUG, $title, $page['label'], $page['cap'], $page['slug'], $callbacks[ $key ] );
 		}
 
@@ -157,7 +166,7 @@ final class QP_IFI_Admin {
 			return;
 		}
 		wp_enqueue_style( 'qpifi-admin', QPIFI_URL . 'assets/css/admin.css', array(), QPIFI_VERSION . '.' . filemtime( QPIFI_DIR . 'assets/css/admin.css' ) );
-		wp_enqueue_script( 'qpifi-admin', QPIFI_URL . 'assets/js/admin.js', array(), QPIFI_VERSION . '.' . filemtime( QPIFI_DIR . 'assets/js/admin.js' ), true );
+		wp_enqueue_script( 'qpifi-admin', QPIFI_URL . 'assets/js/admin.js', array( 'utils' ), QPIFI_VERSION . '.' . filemtime( QPIFI_DIR . 'assets/js/admin.js' ), true );
 
 		$data = array(
 			'i18n' => array(
@@ -173,6 +182,12 @@ final class QP_IFI_Admin {
 				'pencilIcon'    => QP_IFI_UI::icon( 'pencil' ),
 				'infoIcon'      => QP_IFI_UI::icon( 'info', 22 ),
 				'trashIcon'     => QP_IFI_UI::icon( 'trash', 22 ),
+				'okIcon'        => QP_IFI_UI::icon( 'check', 18 ),
+				'alertIcon'     => QP_IFI_UI::icon( 'alert', 18 ),
+				'closeIcon'     => QP_IFI_UI::icon( 'close', 16 ),
+				'dismiss'       => __( 'Dismiss', 'quintaphon-featured-image-autopilot' ),
+				'collapse'      => __( 'Collapse sidebar', 'quintaphon-featured-image-autopilot' ),
+				'expand'        => __( 'Expand sidebar', 'quintaphon-featured-image-autopilot' ),
 			),
 			'page' => $key,
 		);
@@ -211,9 +226,18 @@ final class QP_IFI_Admin {
 	 */
 	public static function body_class( $classes ) {
 		if ( '' !== self::page_key() ) {
-			$classes .= ' qpifi-screen';
+			$classes .= ' qpifi-screen' . ( self::collapsed() ? ' qpifi-collapsed' : '' );
 		}
 		return $classes;
+	}
+
+	/**
+	 * Whether the current user keeps the plugin sidebar collapsed.
+	 *
+	 * @return bool
+	 */
+	public static function collapsed() {
+		return 'on' === get_user_setting( 'qpifi_side' );
 	}
 
 	/**
@@ -243,11 +267,12 @@ final class QP_IFI_Admin {
 	public static function open( $key, $actions = '' ) {
 		$pages = self::pages();
 		$page  = $pages[ $key ];
-		$html  = '<div class="qpifi-app" data-qpifi-page="' . esc_attr( $key ) . '">';
+		$folded = self::collapsed();
+		$html   = '<div class="qpifi-app' . ( $folded ? ' is-collapsed' : '' ) . '" id="qpifi-app" data-qpifi-page="' . esc_attr( $key ) . '">';
 
-		$html .= '<aside class="qpifi-side">';
-		$html .= '<div class="qpifi-brand">' . QP_IFI_UI::logo() . '<div class="qpifi-brand-text"><strong>' . esc_html__( 'Featured Image Autopilot', 'quintaphon-featured-image-autopilot' ) . '</strong><span>' . esc_html__( 'Featured images, sorted', 'quintaphon-featured-image-autopilot' ) . '</span></div></div>';
-		$html .= '<nav class="qpifi-nav" aria-label="' . esc_attr__( 'Featured Image Autopilot', 'quintaphon-featured-image-autopilot' ) . '">';
+		$html .= '<aside class="qpifi-side" id="qpifi-side">';
+		$html .= '<div class="qpifi-brand">' . QP_IFI_UI::logo() . '<div class="qpifi-brand-text"><strong>' . esc_html__( 'Thumbrule', 'quintaphon-featured-image-autopilot' ) . '</strong><span>' . esc_html__( 'Featured images, sorted', 'quintaphon-featured-image-autopilot' ) . '</span></div></div>';
+		$html .= '<nav class="qpifi-nav" aria-label="' . esc_attr__( 'Thumbrule', 'quintaphon-featured-image-autopilot' ) . '">';
 		$group = '';
 		foreach ( $pages as $k => $item ) {
 			if ( ! current_user_can( $item['cap'] ) ) {
@@ -258,15 +283,17 @@ final class QP_IFI_Admin {
 				$html .= '<div class="qpifi-nav-group">' . ( 'manage' === $group ? esc_html__( 'Manage', 'quintaphon-featured-image-autopilot' ) : esc_html__( 'Configure', 'quintaphon-featured-image-autopilot' ) ) . '</div>';
 			}
 			$active = $k === $key;
-			$html  .= '<a href="' . esc_url( self::url( $k ) ) . '" class="qpifi-nav-link' . ( $active ? ' is-active' : '' ) . '"' . ( $active ? ' aria-current="page"' : '' ) . ' data-qpifi-guard="1">' . QP_IFI_UI::icon( $item['icon'], 18 ) . '<span>' . esc_html( $item['label'] ) . '</span></a>';
+			$html  .= '<a href="' . esc_url( self::url( $k ) ) . '" class="qpifi-nav-link' . ( $active ? ' is-active' : '' ) . '"' . ( $active ? ' aria-current="page"' : '' ) . ' data-qpifi-guard="1" data-tip="' . esc_attr( $item['label'] ) . '"' . ( $folded ? ' title="' . esc_attr( $item['label'] ) . '"' : '' ) . '>' . QP_IFI_UI::icon( $item['icon'], 18 ) . '<span>' . esc_html( $item['label'] ) . '</span></a>';
 		}
 		$html .= '</nav><div class="qpifi-side-spacer"></div>';
-		$html .= '<aside class="qpifi-donate" aria-label="' . esc_attr__( 'Support', 'quintaphon-featured-image-autopilot' ) . '" data-qp-donate>' . QP_IFI_UI::icon( 'coffee' );
-		$html .= '<span><a href="' . esc_url( QPIFI_DONATE_URL ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Buy me a coffee', 'quintaphon-featured-image-autopilot' ) . '</a></span></aside>';
-		$html .= '<div class="qpifi-side-foot"><span>';
-		/* translators: %s: plugin version number. */
-		$html .= esc_html( sprintf( __( 'Version %s', 'quintaphon-featured-image-autopilot' ), QPIFI_VERSION ) );
-		$html .= '</span><a href="' . esc_url( QPIFI_SITE_URL ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Plugin Page', 'quintaphon-featured-image-autopilot' ) . '</a></div>';
+		$html .= '<div class="qpifi-side-foot"><span class="qpifi-ver">v' . esc_html( QPIFI_VERSION ) . '</span>';
+		$html .= '<a class="qpifi-site-link" href="' . esc_url( QPIFI_SITE_URL ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Plugin site', 'quintaphon-featured-image-autopilot' ) . QP_IFI_UI::icon( 'external', 12 ) . '</a></div>';
+		$html .= '<aside class="qpifi-donate" aria-label="' . esc_attr__( 'Support', 'quintaphon-featured-image-autopilot' ) . '" data-qp-donate>';
+		$html .= '<a class="qpifi-donate-link" data-tip="' . esc_attr__( 'Buy me a coffee', 'quintaphon-featured-image-autopilot' ) . '"' . ( $folded ? ' title="' . esc_attr__( 'Buy me a coffee', 'quintaphon-featured-image-autopilot' ) . '"' : '' ) . ' href="' . esc_url( QPIFI_DONATE_URL ) . '" target="_blank" rel="noopener noreferrer">';
+		$html .= '<span class="qpifi-donate-icon">' . QP_IFI_UI::icon( 'coffee', 18 ) . '</span>';
+		$html .= '<span class="qpifi-donate-text"><strong>' . esc_html__( 'Buy me a coffee', 'quintaphon-featured-image-autopilot' ) . '</strong><small>' . esc_html__( 'Keeps the plugin free', 'quintaphon-featured-image-autopilot' ) . '</small></span>';
+		$html .= '<span class="qpifi-donate-go">' . QP_IFI_UI::icon( 'chevron-right', 16 ) . '</span></a></aside>';
+		$html .= '<button type="button" class="qpifi-collapse" id="qpifi-collapse" aria-controls="qpifi-side" aria-expanded="' . ( $folded ? 'false' : 'true' ) . '" aria-label="' . ( $folded ? esc_attr__( 'Expand sidebar', 'quintaphon-featured-image-autopilot' ) : esc_attr__( 'Collapse sidebar', 'quintaphon-featured-image-autopilot' ) ) . '">' . QP_IFI_UI::icon( 'chevron-left', 16 ) . '<span class="qpifi-collapse-text">' . esc_html__( 'Collapse', 'quintaphon-featured-image-autopilot' ) . '</span></button>';
 		$html .= '</aside>';
 
 		$html .= '<main class="qpifi-main"><header class="qpifi-topbar"><div class="qpifi-topbar-title"><h1>' . esc_html( 'dashboard' === $key ? __( 'Dashboard', 'quintaphon-featured-image-autopilot' ) : $page['label'] ) . '</h1><p>' . esc_html( $page['desc'] ) . '</p></div>';

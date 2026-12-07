@@ -1,4 +1,4 @@
-/* Featured Image Autopilot: Bulk Manager media pickers and the batch runner. */
+/* Thumbrule: Bulk Manager media pickers and the batch runner. */
 (function ($) {
 	'use strict';
 

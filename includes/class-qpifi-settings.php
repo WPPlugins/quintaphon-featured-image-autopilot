@@ -2,7 +2,7 @@
 /**
  * Columns & Preferences page: Settings API form plus the reset card for the presets.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;

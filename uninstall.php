@@ -5,7 +5,7 @@
  * The options of the original third-party plugin (quick-featured-images-settings and
  * quick-featured-images-defaults) are left alone on purpose.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
@@ -21,6 +21,7 @@ function qpifi_uninstall_site( $user_ids ) {
 		'qpifi_settings',
 		'qpifi_presets',
 		'qpifi_migrated',
+		'qpifi_saved_tasks',
 		// Version 1 and the fork it was based on.
 		'instant-featured-images-settings',
 		'instant-featured-images-defaults',
@@ -71,3 +72,4 @@ if ( is_multisite() ) {
 delete_metadata( 'user', 0, 'qpifi_rules_per_page', '', true );
 delete_metadata( 'user', 0, 'qfip_defaults_per_page', '', true );
 delete_metadata( 'user', 0, 'qpifi_hide_donate', '', true );
+delete_metadata( 'user', 0, 'qpifi_undo', '', true );

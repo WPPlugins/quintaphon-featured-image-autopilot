@@ -5,7 +5,7 @@
  * This file is the only place that knows the old storage keys. The old options are read, never
  * changed or deleted, so a rollback to version 1 keeps working. Uninstall removes them.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;

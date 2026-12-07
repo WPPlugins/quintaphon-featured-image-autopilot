@@ -1,4 +1,4 @@
-/* Featured Image Autopilot: set, change and remove featured images from the post list column. */
+/* Thumbrule: set, change and remove featured images from the post list column. */
 (function ($) {
 	'use strict';
 

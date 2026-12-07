@@ -1,6 +1,6 @@
-Quintaphon Featured Image Autopilot
+Thumbrule - Automatic Featured Images
 Copyright (C) 2026 Quintaphon Services Private Limited
-https://quintaphon.com/wordpress/featured-image-autopilot/
+https://quintaphon.com/wordpress/thumbrule/
 
 This program is free software; you can redistribute it and/or modify it
 under the terms of the GNU General Public License as published by the
@@ -12,7 +12,7 @@ WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
 Public License below for more details.
 
-The license covers the code. It gives no rights to the names "Quintaphon Featured Image Autopilot"
+The license covers the code. It gives no rights to the names "Thumbrule"
 and "Quintaphon" or to the Quintaphon logo.
 
 Third-party components keep their own licenses:

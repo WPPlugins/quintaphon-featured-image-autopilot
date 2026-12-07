@@ -2,7 +2,7 @@
 /**
  * Dashboard page: coverage numbers and module cards.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -67,6 +67,8 @@ final class QP_IFI_Dashboard {
 			$html .= QP_IFI_UI::callout( 'tip', __( 'Quick win', 'quintaphon-featured-image-autopilot' ), $text );
 		}
 
+		$html .= self::categories_card( $stats );
+
 		$html .= '<div class="qpifi-modules">';
 		$modules = array(
 			'bulk'     => array(
@@ -77,6 +79,7 @@ final class QP_IFI_Dashboard {
 					__( 'Spread a set of images randomly over your posts', 'quintaphon-featured-image-autopilot' ),
 					__( 'Narrow the run by post type, category or tag', 'quintaphon-featured-image-autopilot' ),
 					__( 'Clean up references to images that were deleted', 'quintaphon-featured-image-autopilot' ),
+					__( 'Apply your rules to existing posts, save tasks and undo the last run', 'quintaphon-featured-image-autopilot' ),
 				),
 			),
 			'presets'  => array(
@@ -87,6 +90,17 @@ final class QP_IFI_Dashboard {
 					__( 'Match by category, tag, author, post type or custom taxonomy', 'quintaphon-featured-image-autopilot' ),
 					__( 'Fall back to the first image in the content', 'quintaphon-featured-image-autopilot' ),
 					__( 'Paged rule list that stays quick with hundreds of rules', 'quintaphon-featured-image-autopilot' ),
+					__( 'A title image for posts that nothing else matches', 'quintaphon-featured-image-autopilot' ),
+				),
+			),
+			'helper'   => array(
+				'icon'     => 'clipboard',
+				'button'   => __( 'Open Rule Helper', 'quintaphon-featured-image-autopilot' ),
+				'features' => array(
+					__( 'List the categories and tags that have no rule', 'quintaphon-featured-image-autopilot' ),
+					__( 'Match logo files to terms and add the rules in one go', 'quintaphon-featured-image-autopilot' ),
+					__( 'Test a post to see which rule wins, and why', 'quintaphon-featured-image-autopilot' ),
+					__( 'Import and export rules as CSV', 'quintaphon-featured-image-autopilot' ),
 				),
 			),
 			'settings' => array(
@@ -125,6 +139,67 @@ final class QP_IFI_Dashboard {
 	}
 
 	/**
+	 * Categories with the most published posts that have no image.
+	 *
+	 * @param array $stats Numbers.
+	 * @return string
+	 */
+	private static function categories_card( $stats ) {
+		if ( empty( $stats['cats'] ) ) {
+			return '';
+		}
+		$rules = array();
+		foreach ( QP_IFI_Options::presets()['rules'] as $rule ) {
+			if ( 'tax:category' === $rule['type'] && QP_IFI_Options::is_image( $rule['image'] ) ) {
+				$rules[ (int) $rule['value'] ] = $rule;
+			}
+		}
+		$can_presets = QP_IFI_Admin::can( 'presets' );
+		$can_bulk    = QP_IFI_Admin::can( 'bulk' );
+		$max         = max( $stats['cats'] );
+
+		$html  = QP_IFI_UI::card_open( __( 'Categories missing the most images', 'quintaphon-featured-image-autopilot' ), __( 'Published posts without a featured image, by category. A rule for a category fills its new posts; Run applies it to the posts already there.', 'quintaphon-featured-image-autopilot' ), 'qpifi-coverage' );
+		$html .= '<div class="qpifi-table-wrap"><table class="qpifi-table qpifi-coverage-table"><thead><tr><th>' . esc_html__( 'Category', 'quintaphon-featured-image-autopilot' ) . '</th><th class="qpifi-col-bar">' . esc_html__( 'Without image', 'quintaphon-featured-image-autopilot' ) . '</th><th class="qpifi-col-actions"><span class="screen-reader-text">' . esc_html__( 'Actions', 'quintaphon-featured-image-autopilot' ) . '</span></th></tr></thead><tbody>';
+		foreach ( $stats['cats'] as $id => $count ) {
+			$term = get_term( (int) $id, 'category' );
+			if ( ! $term instanceof WP_Term ) {
+				continue;
+			}
+			$list  = add_query_arg(
+				array(
+					'cat'                        => (int) $id,
+					QP_IFI_Columns::MISSING_FLAG => '1',
+				),
+				admin_url( 'edit.php' )
+			);
+			$width = $max ? max( 2, (int) round( $count / $max * 100 ) ) : 0;
+			$html .= '<tr><td><strong>' . esc_html( html_entity_decode( $term->name, ENT_QUOTES, 'UTF-8' ) ) . '</strong>' . ( isset( $rules[ (int) $id ] ) ? '<span class="qpifi-badge qpifi-badge-ok">' . esc_html__( 'has a rule', 'quintaphon-featured-image-autopilot' ) . '</span>' : '' ) . '</td>';
+			$html .= '<td class="qpifi-col-bar"><a class="qpifi-bar-link" href="' . esc_url( $list ) . '"><span class="qpifi-bar" aria-hidden="true"><span style="width:' . esc_attr( (string) $width ) . '%"></span></span><span class="qpifi-bar-num">' . esc_html( number_format_i18n( $count ) ) . '</span></a></td><td class="qpifi-col-actions">';
+			if ( isset( $rules[ (int) $id ] ) && $can_bulk ) {
+				$html .= QP_IFI_UI::button(
+					__( 'Run rule', 'quintaphon-featured-image-autopilot' ),
+					array(
+						'href'  => QP_IFI_Bulk::rule_run_url( $rules[ (int) $id ] ),
+						'icon'  => 'wand',
+						'class' => 'sm ghost',
+					)
+				);
+			} elseif ( ! isset( $rules[ (int) $id ] ) && $can_presets ) {
+				$html .= QP_IFI_UI::button(
+					__( 'Add rule', 'quintaphon-featured-image-autopilot' ),
+					array(
+						'href'  => QP_IFI_Admin::url( 'presets', array( 'qpifi_new' => 'tax:category:' . (int) $id ) ),
+						'icon'  => 'plus',
+						'class' => 'sm ghost',
+					)
+				);
+			}
+			$html .= '</td></tr>';
+		}
+		return $html . '</tbody></table></div></section>';
+	}
+
+	/**
 	 * The "Missing an image" card: a link to the list with the most missing items when there are any.
 	 *
 	 * @param array $stats Numbers.
@@ -158,9 +233,9 @@ final class QP_IFI_Dashboard {
 		if ( count( $types ) > 1 ) {
 			$parts = array();
 			foreach ( $types as $slug => $type ) {
-				$parts[] = '<a href="' . esc_url( $link( $slug ) ) . '">' . esc_html( $type['label'] . ' ' . number_format_i18n( $type['missing'] ) ) . '</a>';
+				$parts[] = '<a class="qpifi-stat-chip" href="' . esc_url( $link( $slug ) ) . '">' . esc_html( $type['label'] . ' ' . number_format_i18n( $type['missing'] ) ) . '</a>';
 			}
-			$html .= implode( ' &middot; ', $parts );
+			$html .= '<span class="qpifi-stat-chips">' . implode( '', $parts ) . '</span>';
 		} else {
 			/* translators: %s: post type name in lowercase, for example posts. */
 			$html .= esc_html( sprintf( __( 'Show these %s', 'quintaphon-featured-image-autopilot' ), function_exists( 'mb_strtolower' ) ? mb_strtolower( $types[ $first ]['label'] ) : strtolower( $types[ $first ]['label'] ) ) );

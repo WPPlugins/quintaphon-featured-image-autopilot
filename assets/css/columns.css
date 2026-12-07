@@ -1,4 +1,4 @@
-/* Featured Image Autopilot: Featured image column on post lists and the media library column. */
+/* Thumbrule: Featured image column on post lists and the media library column. */
 
 .wp-list-table .column-qpifi_image { width: 96px; vertical-align: top; }
 .qpifi-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }

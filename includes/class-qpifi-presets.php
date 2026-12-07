@@ -2,7 +2,7 @@
 /**
  * Automated Presets page: the automatic switches and the paged rule list.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -80,7 +80,38 @@ final class QP_IFI_Presets {
 			}
 			return $out;
 		};
-		$merged   = array_merge( $keep( array_slice( $stored, 0, $offset ) ), $page_rules, $keep( array_slice( $stored, $offset + $count ) ) );
+		$indices = isset( $_POST['qpifi_indices'] ) ? array_values( array_unique( array_map( 'absint', explode( ',', sanitize_text_field( wp_unslash( $_POST['qpifi_indices'] ) ) ) ) ) ) : array();
+		$indices = array_values(
+			array_filter(
+				$indices,
+				function ( $i ) use ( $stored ) {
+					return $i >= 1 && $i <= count( $stored );
+				}
+			)
+		);
+		if ( isset( $_POST['qpifi_filtered'] ) ) {
+			// A search or filter view: the shown rules are replaced where the first of them stood.
+			$drop   = array();
+			foreach ( $indices as $i ) {
+				$drop[ $i - 1 ] = true;
+			}
+			$pos    = $indices ? min( $indices ) - 1 : count( $stored );
+			$before = array();
+			$after  = array();
+			foreach ( $stored as $i => $rule ) {
+				if ( isset( $drop[ $i ] ) ) {
+					continue;
+				}
+				if ( $i < $pos ) {
+					$before[] = $rule;
+				} else {
+					$after[] = $rule;
+				}
+			}
+			$merged = array_merge( $keep( $before ), $page_rules, $keep( $after ) );
+		} else {
+			$merged = array_merge( $keep( array_slice( $stored, 0, $offset ) ), $page_rules, $keep( array_slice( $stored, $offset + $count ) ) );
+		}
 
 		// Only the last occurrence of each condition stays, in list order.
 		$seen  = array();
@@ -100,24 +131,90 @@ final class QP_IFI_Presets {
 		if ( ! empty( $_POST['qpifi_general'] ) ) {
 			$presets['first_image']       = ! empty( $_POST['qpifi_first_image'] );
 			$presets['overwrite']         = ! empty( $_POST['qpifi_overwrite'] );
+			$presets['fallback']          = ! empty( $_POST['qpifi_fallback'] );
+			$presets['fallback_bg']       = isset( $_POST['qpifi_fallback_bg'] ) ? sanitize_hex_color( wp_unslash( $_POST['qpifi_fallback_bg'] ) ) : '';
+			$presets['fallback_fg']       = isset( $_POST['qpifi_fallback_fg'] ) ? sanitize_hex_color( wp_unslash( $_POST['qpifi_fallback_fg'] ) ) : '';
 			$presets['first_image_types'] = isset( $_POST['qpifi_first_image_types'] ) && is_array( $_POST['qpifi_first_image_types'] )
 				? array_values( array_filter( array_map( 'sanitize_key', wp_unslash( $_POST['qpifi_first_image_types'] ) ) ) )
 				: array();
 		}
+		$view = self::view_args(
+			isset( $_POST['qpifi_q'] ) ? sanitize_text_field( wp_unslash( $_POST['qpifi_q'] ) ) : '',
+			isset( $_POST['qpifi_show'] ) ? sanitize_key( wp_unslash( $_POST['qpifi_show'] ) ) : ''
+		);
 		// phpcs:enable
 
 		$ok = QP_IFI_Options::save_presets( $presets );
 		wp_safe_redirect(
 			QP_IFI_Admin::url(
 				'presets',
-				array(
-					'paged'          => $paged,
-					'qpifi_saved'    => $ok ? '1' : '0',
-					'qpifi_replaced' => $replaced,
+				array_merge(
+					$view,
+					array(
+						'paged'          => $paged,
+						'qpifi_saved'    => $ok ? '1' : '0',
+						'qpifi_replaced' => $replaced,
+					)
 				)
 			)
 		);
 		exit;
+	}
+
+	/**
+	 * Query arguments of a search or filter view (empty values left out).
+	 *
+	 * @param string $q    Search text.
+	 * @param string $show Filter: broken or missing.
+	 * @return array
+	 */
+	private static function view_args( $q, $show ) {
+		$args = array();
+		if ( '' !== $q ) {
+			$args['qpifi_q'] = $q;
+		}
+		if ( in_array( $show, array( 'broken', 'missing' ), true ) ) {
+			$args['qpifi_show'] = $show;
+		}
+		return $args;
+	}
+
+	/**
+	 * Indices (0 based) of the rules that fit a search and filter.
+	 *
+	 * @param array  $rules All rules.
+	 * @param string $q     Search text.
+	 * @param string $show  broken, missing or empty.
+	 * @return int[]
+	 */
+	private static function filter_rules( $rules, $q, $show ) {
+		if ( '' === $q && '' === $show ) {
+			return array_keys( $rules );
+		}
+		self::prime( $rules );
+		$types = self::type_choices();
+		$words = array_filter( preg_split( '/\s+/u', function_exists( 'mb_strtolower' ) ? mb_strtolower( $q ) : strtolower( $q ) ) );
+		$out   = array();
+		foreach ( $rules as $i => $rule ) {
+			$label = self::value_label( $rule );
+			if ( 'missing' === $show && null !== $label ) {
+				continue;
+			}
+			if ( 'broken' === $show && QP_IFI_Options::is_image( $rule['image'] ) ) {
+				continue;
+			}
+			if ( $words ) {
+				$hay = ( isset( $types[ $rule['type'] ] ) ? $types[ $rule['type'] ] : $rule['type'] ) . ' ' . (string) $label . ' ' . get_the_title( (int) $rule['image'] );
+				$hay = function_exists( 'mb_strtolower' ) ? mb_strtolower( $hay ) : strtolower( $hay );
+				foreach ( $words as $word ) {
+					if ( false === strpos( $hay, $word ) ) {
+						continue 2;
+					}
+				}
+			}
+			$out[] = $i;
+		}
+		return $out;
 	}
 
 	/* ------------------------------------------------------------------
@@ -239,11 +336,24 @@ final class QP_IFI_Presets {
 	 * @return array
 	 */
 	public static function script_data() {
+		$prefill = null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only fills a new, unsaved row.
+		$new = isset( $_GET['qpifi_new'] ) ? sanitize_text_field( wp_unslash( $_GET['qpifi_new'] ) ) : '';
+		if ( preg_match( '/^(.+):([^:]+)$/', $new, $m ) && QP_IFI_Options::valid_type( $m[1] ) ) {
+			$prefill = array(
+				'type'  => $m[1],
+				'value' => 'post_type' === $m[1] ? sanitize_key( $m[2] ) : (string) absint( $m[2] ),
+			);
+		}
 		return array(
-			'values' => self::value_lists(),
-			'i18n'   => array(
+			'values'  => self::value_lists(),
+			'prefill' => $prefill,
+			'i18n'    => array(
 				'select'       => __( 'Select', 'quintaphon-featured-image-autopilot' ),
 				'search'       => __( 'Search', 'quintaphon-featured-image-autopilot' ),
+				'noMatches'    => __( 'Nothing matches.', 'quintaphon-featured-image-autopilot' ),
+				/* translators: %s: number of matches not shown. */
+				'moreMatches'  => __( '%s more. Keep typing to narrow the list.', 'quintaphon-featured-image-autopilot' ),
 				'image'        => __( 'Image', 'quintaphon-featured-image-autopilot' ),
 				'modalTitle'   => __( 'Choose the image for this rule', 'quintaphon-featured-image-autopilot' ),
 				'modalButton'  => __( 'Use this image', 'quintaphon-featured-image-autopilot' ),
@@ -278,17 +388,30 @@ final class QP_IFI_Presets {
 		}
 		$presets  = QP_IFI_Options::presets();
 		$rules    = $presets['rules'];
-		$total    = count( $rules );
 		$per_page = QP_IFI_Options::per_page( get_current_user_id() );
-		$pages    = max( 1, (int) ceil( $total / $per_page ) );
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only display parameters.
 		$paged    = isset( $_GET['paged'] ) ? absint( wp_unslash( $_GET['paged'] ) ) : 1;
 		$saved    = isset( $_GET['qpifi_saved'] ) ? sanitize_key( wp_unslash( $_GET['qpifi_saved'] ) ) : '';
 		$replaced = isset( $_GET['qpifi_replaced'] ) ? absint( wp_unslash( $_GET['qpifi_replaced'] ) ) : 0;
+		$q        = isset( $_GET['qpifi_q'] ) ? sanitize_text_field( wp_unslash( $_GET['qpifi_q'] ) ) : '';
+		$show     = isset( $_GET['qpifi_show'] ) ? sanitize_key( wp_unslash( $_GET['qpifi_show'] ) ) : '';
+		$added    = isset( $_GET['qpifi_added'] ) ? absint( wp_unslash( $_GET['qpifi_added'] ) ) : 0;
+		$new      = isset( $_GET['qpifi_new'] ) && '' !== $_GET['qpifi_new'];
 		// phpcs:enable
+		$show     = in_array( $show, array( 'broken', 'missing' ), true ) ? $show : '';
+		$filtered = '' !== $q || '' !== $show;
+		$indices  = self::filter_rules( $rules, $q, $show );
+		$total    = count( $indices );
+		$pages    = max( 1, (int) ceil( $total / $per_page ) );
+		if ( $new && ! $filtered ) {
+			$paged = $pages;
+		}
 		$paged  = min( max( 1, $paged ), $pages );
 		$offset = ( $paged - 1 ) * $per_page;
-		$slice  = array_slice( $rules, $offset, $per_page );
+		$slice  = array();
+		foreach ( array_slice( $indices, $offset, $per_page ) as $i ) {
+			$slice[ $i ] = $rules[ $i ];
+		}
 
 		QP_IFI_Admin::open(
 			'presets',
@@ -313,6 +436,18 @@ final class QP_IFI_Presets {
 				)
 			) : '';
 			$html .= QP_IFI_UI::callout( 'ok', __( 'Rules saved.', 'quintaphon-featured-image-autopilot' ), $text );
+		} elseif ( $added ) {
+			$html .= QP_IFI_UI::callout(
+				'ok',
+				__( 'Rules added', 'quintaphon-featured-image-autopilot' ),
+				esc_html(
+					sprintf(
+						/* translators: %s: number of rules. */
+						_n( '%s rule was added from the Rule Helper.', '%s rules were added from the Rule Helper.', $added, 'quintaphon-featured-image-autopilot' ),
+						number_format_i18n( $added )
+					)
+				)
+			);
 		} elseif ( '0' === $saved ) {
 			$html .= QP_IFI_UI::callout( 'error', __( 'The rules could not be saved.', 'quintaphon-featured-image-autopilot' ), esc_html__( 'Please try again.', 'quintaphon-featured-image-autopilot' ) );
 		}
@@ -320,16 +455,34 @@ final class QP_IFI_Presets {
 			$html .= QP_IFI_UI::callout( 'warn', __( 'Your theme does not show featured images', 'quintaphon-featured-image-autopilot' ), esc_html__( 'Rules still save and apply. The images show as soon as you use a theme that supports featured images.', 'quintaphon-featured-image-autopilot' ) );
 		}
 
-		$html .= '<form method="post" action="' . esc_url( QP_IFI_Admin::url( 'presets', array( 'paged' => $paged ) ) ) . '" id="qpifi-presets-form" class="qpifi-form" data-qpifi-dirty="1">';
+		$view  = self::view_args( $q, $show );
+		$html .= '<form method="post" action="' . esc_url( QP_IFI_Admin::url( 'presets', array_merge( $view, array( 'paged' => $paged ) ) ) ) . '" id="qpifi-presets-form" class="qpifi-form" data-qpifi-dirty="1">';
 		$html .= wp_nonce_field( 'qpifi_presets_save', 'qpifi_presets_nonce', true, false );
 		$html .= '<input type="hidden" name="qpifi_offset" value="' . esc_attr( (string) $offset ) . '">';
 		$html .= '<input type="hidden" name="qpifi_count" value="' . esc_attr( (string) count( $slice ) ) . '">';
 		$html .= '<input type="hidden" name="qpifi_paged" value="' . esc_attr( (string) $paged ) . '">';
+		if ( $filtered ) {
+			$numbers = array();
+			foreach ( array_keys( $slice ) as $i ) {
+				$numbers[] = $i + 1;
+			}
+			$html .= '<input type="hidden" name="qpifi_filtered" value="1">';
+			$html .= '<input type="hidden" name="qpifi_indices" value="' . esc_attr( implode( ',', $numbers ) ) . '">';
+			$html .= '<input type="hidden" name="qpifi_q" value="' . esc_attr( $q ) . '">';
+			$html .= '<input type="hidden" name="qpifi_show" value="' . esc_attr( $show ) . '">';
+		}
 
-		if ( 1 === $paged ) {
+		if ( 1 === $paged && ! $filtered ) {
 			$html .= self::general_card( $presets );
 		}
-		$html .= self::rules_card( $slice, $offset, $total, $paged, $pages, $per_page );
+		$html .= self::rules_card( $slice, count( $rules ), $total, $paged, $pages, $per_page, $q, $show );
+		$html .= '</form>';
+
+		// Search form for the rule list.
+		$html .= '<form method="get" action="' . esc_url( admin_url( 'admin.php' ) ) . '" id="qpifi-search-form" hidden><input type="hidden" name="page" value="' . esc_attr( QPIFI_SLUG . '-defaults' ) . '">';
+		if ( '' !== $show ) {
+			$html .= '<input type="hidden" name="qpifi_show" value="' . esc_attr( $show ) . '">';
+		}
 		$html .= '</form>';
 
 		// The per-page dropdown belongs to this form, which sits outside the main form.
@@ -364,6 +517,18 @@ final class QP_IFI_Presets {
 		$html .= '</div></div>';
 		$html .= '<div class="qpifi-row qpifi-row-toggle"><div><span class="qpifi-row-title">' . esc_html__( 'Replace featured images that are already set', 'quintaphon-featured-image-autopilot' ) . '</span><p class="qpifi-help">' . esc_html__( 'Off: posts that already have an image keep it. On: the matching rule wins on every save, even over an image picked by hand.', 'quintaphon-featured-image-autopilot' ) . '</p></div>';
 		$html .= '<div>' . QP_IFI_UI::toggle( 'qpifi_overwrite', $presets['overwrite'], __( 'Replace featured images that are already set', 'quintaphon-featured-image-autopilot' ) ) . '</div></div>';
+
+		$can   = QP_IFI_Fallback::available();
+		$html .= '<div class="qpifi-row qpifi-row-toggle"><div><span class="qpifi-row-title">' . esc_html__( 'Make a title image when nothing matches', 'quintaphon-featured-image-autopilot' ) . '</span><p class="qpifi-help">' . esc_html__( 'A published post that gets no image from the content or a rule gets a 1200 by 630 image with its title and the site name. The image is added to the media library.', 'quintaphon-featured-image-autopilot' ) . '</p>';
+		if ( ! $can ) {
+			$html .= '<p class="qpifi-help qpifi-help-warn">' . esc_html__( 'This server has no GD image library with font support, so the title image cannot be made.', 'quintaphon-featured-image-autopilot' ) . '</p>';
+		}
+		$html .= '</div><div>' . QP_IFI_UI::toggle( 'qpifi_fallback', $presets['fallback'] && $can, __( 'Make a title image when nothing matches', 'quintaphon-featured-image-autopilot' ), array_merge( array( 'data-qpifi-reveal' => 'qpifi-fallback-colors' ), $can ? array() : array( 'disabled' => 'disabled' ) ) ) . '</div></div>';
+		$html .= '<div class="qpifi-row qpifi-indent qpifi-fallback-colors" id="qpifi-fallback-colors"' . ( $presets['fallback'] && $can ? '' : ' hidden' ) . '><div><span class="qpifi-row-title">' . esc_html__( 'Colours', 'quintaphon-featured-image-autopilot' ) . '</span></div><div class="qpifi-color-pair">';
+		$html .= '<label class="qpifi-color"><input type="color" name="qpifi_fallback_bg" value="' . esc_attr( $presets['fallback_bg'] ) . '"><span>' . esc_html__( 'Background', 'quintaphon-featured-image-autopilot' ) . '</span></label>';
+		$html .= '<label class="qpifi-color"><input type="color" name="qpifi_fallback_fg" value="' . esc_attr( $presets['fallback_fg'] ) . '"><span>' . esc_html__( 'Text', 'quintaphon-featured-image-autopilot' ) . '</span></label>';
+		$html .= '<span class="qpifi-fallback-sample" aria-hidden="true" style="background:' . esc_attr( $presets['fallback_bg'] ) . ';color:' . esc_attr( $presets['fallback_fg'] ) . '">Aa</span>';
+		$html .= '</div></div>';
 		return $html . '</div></section>';
 	}
 
@@ -374,7 +539,7 @@ final class QP_IFI_Presets {
 	 * @param int $pages Page count.
 	 * @return string
 	 */
-	private static function pager_nav( $paged, $pages ) {
+	private static function pager_nav( $paged, $pages, $view = array() ) {
 		if ( $pages <= 1 ) {
 			return '';
 		}
@@ -393,7 +558,7 @@ final class QP_IFI_Presets {
 				continue;
 			}
 			if ( $item[3] ) {
-				$html .= '<a class="qpifi-icon-btn" href="' . esc_url( QP_IFI_Admin::url( 'presets', array( 'paged' => $item[0] ) ) ) . '" title="' . esc_attr( $item[2] ) . '" aria-label="' . esc_attr( $item[2] ) . '" data-qpifi-guard="1">' . QP_IFI_UI::icon( $item[1] ) . '</a>';
+				$html .= '<a class="qpifi-icon-btn" href="' . esc_url( QP_IFI_Admin::url( 'presets', array_merge( $view, array( 'paged' => $item[0] ) ) ) ) . '" title="' . esc_attr( $item[2] ) . '" aria-label="' . esc_attr( $item[2] ) . '" data-qpifi-guard="1">' . QP_IFI_UI::icon( $item[1] ) . '</a>';
 			} else {
 				$html .= '<span class="qpifi-icon-btn is-disabled" aria-hidden="true">' . QP_IFI_UI::icon( $item[1] ) . '</span>';
 			}
@@ -412,27 +577,54 @@ final class QP_IFI_Presets {
 	 * @param int   $per_page Rules per page.
 	 * @return string
 	 */
-	private static function rules_card( $slice, $offset, $total, $paged, $pages, $per_page ) {
+	private static function rules_card( $slice, $all, $total, $paged, $pages, $per_page, $q = '', $show = '' ) {
 		self::prime( $slice );
-		$types = self::type_choices();
+		$types    = self::type_choices();
+		$view     = self::view_args( $q, $show );
+		$filtered = (bool) $view;
 
 		$html  = QP_IFI_UI::card_open( __( 'Rules', 'quintaphon-featured-image-autopilot' ), __( 'Each rule gives a matching post its image when the post is saved.', 'quintaphon-featured-image-autopilot' ) );
-		$html .= '<div class="qpifi-pager qpifi-pager-top"><span class="qpifi-pager-count">';
-		/* translators: %s: number of rules. */
-		$html .= esc_html( sprintf( _n( '%s rule', '%s rules', $total, 'quintaphon-featured-image-autopilot' ), number_format_i18n( $total ) ) );
-		$html .= '</span><label class="qpifi-perpage"><span>' . esc_html__( 'Per page', 'quintaphon-featured-image-autopilot' ) . '</span><select class="qpifi-input qpifi-input-sm" name="qpifi_per_page" form="qpifi-perpage-form" id="qpifi-perpage" data-qpifi-current="' . esc_attr( (string) $per_page ) . '">';
+
+		// Search and filters.
+		$chips = array(
+			''        => __( 'All', 'quintaphon-featured-image-autopilot' ),
+			'broken'  => __( 'Image missing', 'quintaphon-featured-image-autopilot' ),
+			'missing' => __( 'Term missing', 'quintaphon-featured-image-autopilot' ),
+		);
+		$html .= '<div class="qpifi-rules-find"><label class="qpifi-search-box">' . QP_IFI_UI::icon( 'filter', 16 ) . '<input type="search" class="qpifi-input" name="qpifi_q" form="qpifi-search-form" value="' . esc_attr( $q ) . '" placeholder="' . esc_attr__( 'Search rules by name, type or image', 'quintaphon-featured-image-autopilot' ) . '" aria-label="' . esc_attr__( 'Search rules', 'quintaphon-featured-image-autopilot' ) . '"></label><nav class="qpifi-filter-chips" aria-label="' . esc_attr__( 'Filter rules', 'quintaphon-featured-image-autopilot' ) . '">';
+		foreach ( $chips as $key => $label ) {
+			$url   = QP_IFI_Admin::url( 'presets', self::view_args( $q, $key ) );
+			$html .= '<a class="qpifi-filter-chip' . ( $key === $show ? ' is-active' : '' ) . '" href="' . esc_url( $url ) . '" data-qpifi-guard="1"' . ( $key === $show ? ' aria-current="true"' : '' ) . '>' . esc_html( $label ) . '</a>';
+		}
+		$html .= '</nav></div>';
+
+		$html .= '<div class="qpifi-rules-bar"><div class="qpifi-rules-bar-left"><span class="qpifi-rules-count">';
+		if ( $filtered ) {
+			/* translators: 1: matching rules, 2: all rules. */
+			$html .= esc_html( sprintf( __( '%1$s of %2$s rules', 'quintaphon-featured-image-autopilot' ), number_format_i18n( $total ), number_format_i18n( $all ) ) );
+		} else {
+			/* translators: %s: number of rules. */
+			$html .= esc_html( sprintf( _n( '%s rule', '%s rules', $total, 'quintaphon-featured-image-autopilot' ), number_format_i18n( $total ) ) );
+		}
+		$html .= '</span><label class="qpifi-perpage"><span>' . esc_html__( 'Show', 'quintaphon-featured-image-autopilot' ) . '</span><select class="qpifi-input qpifi-input-sm" name="qpifi_per_page" form="qpifi-perpage-form" id="qpifi-perpage" data-qpifi-current="' . esc_attr( (string) $per_page ) . '">';
 		foreach ( QP_IFI_Options::PER_PAGE_CHOICES as $choice ) {
 			$html .= '<option value="' . esc_attr( (string) $choice ) . '"' . selected( $per_page, $choice, false ) . '>' . esc_html( number_format_i18n( $choice ) ) . '</option>';
 		}
-		$html .= '</select></label>' . self::pager_nav( $paged, $pages ) . '</div>';
+		$html .= '</select><span>' . esc_html__( 'per page', 'quintaphon-featured-image-autopilot' ) . '</span></label>';
+		if ( $filtered ) {
+			$html .= '<a class="qpifi-clear-filter" href="' . esc_url( QP_IFI_Admin::url( 'presets' ) ) . '" data-qpifi-guard="1">' . QP_IFI_UI::icon( 'close', 12 ) . '<span>' . esc_html__( 'Clear search', 'quintaphon-featured-image-autopilot' ) . '</span></a>';
+		}
+		$html .= '</div><div class="qpifi-rules-bar-right">' . self::pager_nav( $paged, $pages, $view ) . '</div></div>';
 
 		$html .= '<div class="qpifi-table-wrap"><table class="qpifi-table qpifi-rules"><thead><tr><th class="qpifi-col-num">#</th><th class="qpifi-col-image">' . esc_html__( 'Image', 'quintaphon-featured-image-autopilot' ) . '</th><th>' . esc_html__( 'Condition', 'quintaphon-featured-image-autopilot' ) . '</th><th class="qpifi-col-del"><span class="screen-reader-text">' . esc_html__( 'Delete', 'quintaphon-featured-image-autopilot' ) . '</span></th></tr></thead><tbody id="qpifi-rules-body">';
 		if ( $slice ) {
 			foreach ( $slice as $i => $rule ) {
-				$html .= self::row( $offset + $i + 1, $rule, $types );
+				$html .= self::row( $i + 1, $rule, $types );
 			}
+		} elseif ( $filtered ) {
+			$html .= '<tr class="qpifi-rules-empty"><td colspan="4">' . esc_html__( 'No rule matches this search.', 'quintaphon-featured-image-autopilot' ) . '</td></tr>';
 		} else {
-			$html .= self::row( $offset + 1, null, $types );
+			$html .= self::row( $all + 1, null, $types );
 		}
 		$html .= '</tbody></table></div>';
 
@@ -442,7 +634,7 @@ final class QP_IFI_Presets {
 				'icon'  => 'plus',
 				'attrs' => array( 'id' => 'qpifi-add-rule' ),
 			)
-		) . self::pager_nav( $paged, $pages ) . '</footer>';
+		) . self::pager_nav( $paged, $pages, $view ) . '</footer>';
 
 		// Template for new rows, filled by presets.js.
 		$html .= '<template id="qpifi-type-options">' . self::type_options( $types, '' ) . '</template>';
@@ -519,7 +711,7 @@ final class QP_IFI_Presets {
 	 * @param array $rule Rule.
 	 * @return string|null
 	 */
-	private static function value_label( $rule ) {
+	public static function value_label( $rule ) {
 		if ( 'post_type' === $rule['type'] ) {
 			$obj = get_post_type_object( $rule['value'] );
 			return $obj ? $obj->labels->singular_name : null;
@@ -589,7 +781,16 @@ final class QP_IFI_Presets {
 
 		/* translators: %s: rule number. */
 		$del   = sprintf( __( 'Delete rule %s', 'quintaphon-featured-image-autopilot' ), number_format_i18n( $num ) );
-		$html .= '<td class="qpifi-col-del"><button type="button" class="qpifi-icon-btn qpifi-rule-delete" title="' . esc_attr( $del ) . '" aria-label="' . esc_attr( $del ) . '">' . QP_IFI_UI::icon( 'trash' ) . '</button></td>';
+		$run   = '';
+		if ( $rule && ! $missing && QP_IFI_Options::is_image( $image ) ) {
+			$url = QP_IFI_Bulk::rule_run_url( $rule );
+			if ( '' !== $url ) {
+				/* translators: %s: rule number. */
+				$run_label = sprintf( __( 'Apply rule %s to existing posts', 'quintaphon-featured-image-autopilot' ), number_format_i18n( $num ) );
+				$run       = '<a class="qpifi-icon-btn qpifi-rule-run" href="' . esc_url( $url ) . '" title="' . esc_attr( $run_label ) . '" aria-label="' . esc_attr( $run_label ) . '" data-qpifi-guard="1">' . QP_IFI_UI::icon( 'wand' ) . '</a>';
+			}
+		}
+		$html .= '<td class="qpifi-col-del"><div class="qpifi-row-actions">' . $run . '<button type="button" class="qpifi-icon-btn qpifi-rule-delete" title="' . esc_attr( $del ) . '" aria-label="' . esc_attr( $del ) . '">' . QP_IFI_UI::icon( 'trash' ) . '</button></div></td>';
 		return $html . '</tr>';
 	}
 

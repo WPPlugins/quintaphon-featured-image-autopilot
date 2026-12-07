@@ -3,7 +3,7 @@
  * Bulk Manager: a five step wizard that changes the featured image of many posts, applied in
  * batches of 100 through admin-ajax.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -23,7 +23,7 @@ final class QP_IFI_Bulk {
 	const STATUSES = array( 'publish', 'future', 'draft', 'pending', 'private' );
 
 	/** Wizard steps that carry a nonce. */
-	const STEPS = array( 'task', 'scope', 'filters', 'review', 'done', 'orphans_apply' );
+	const STEPS = array( 'task', 'scope', 'filters', 'review', 'done', 'orphans_apply', 'undo', 'save_task', 'delete_task' );
 
 	/**
 	 * Step being shown.
@@ -59,7 +59,83 @@ final class QP_IFI_Bulk {
 			'random'     => array( __( 'Random spread', 'quintaphon-featured-image-autopilot' ), __( 'Each matching post gets one of the chosen images, picked at random.', 'quintaphon-featured-image-autopilot' ) ),
 			'remove_all' => array( __( 'Remove all', 'quintaphon-featured-image-autopilot' ), __( 'Every matching post loses its featured image.', 'quintaphon-featured-image-autopilot' ) ),
 			'orphans'    => array( __( 'Orphan cleanup', 'quintaphon-featured-image-autopilot' ), __( 'Remove featured image references to images that no longer exist in the media library.', 'quintaphon-featured-image-autopilot' ) ),
+			'rules'      => array( __( 'Apply your rules', 'quintaphon-featured-image-autopilot' ), __( 'Posts get the image your Automated Presets pick for them, as if they were saved again.', 'quintaphon-featured-image-autopilot' ) ),
 		);
+	}
+
+	/**
+	 * Query arguments that open the Review step for a state.
+	 *
+	 * @param array $state State.
+	 * @return array
+	 */
+	private static function state_args( $state ) {
+		$args = array(
+			'qpifi_step'   => 'review',
+			'qpifi_task'   => $state['task'],
+			'qpifi_image'  => (int) $state['image'],
+			'qpifi_images' => implode( ',', $state['images'] ),
+			'qpifi_old'    => implode( ',', $state['old'] ),
+			'qpifi_cat'    => (int) $state['cat'],
+			'qpifi_tag'    => (int) $state['tag'],
+		);
+		if ( $state['opts'] ) {
+			$args['qpifi_opts'] = array_values( $state['opts'] );
+		}
+		if ( $state['filters'] ) {
+			$args['qpifi_filters'] = array_values( $state['filters'] );
+		}
+		if ( $state['types_set'] ) {
+			$args['qpifi_types_set'] = 1;
+			$args['qpifi_types']     = array_values( $state['types'] );
+		}
+		return $args;
+	}
+
+	/**
+	 * Link that opens the Review step for a state.
+	 *
+	 * @param array $state State.
+	 * @return string
+	 */
+	public static function review_url( $state ) {
+		return wp_nonce_url( QP_IFI_Admin::url( 'bulk', self::state_args( $state ) ), 'qpifi_bulk_review' );
+	}
+
+	/**
+	 * Review link that applies the rules to the posts in a rule's category, tag or post type.
+	 * Other rule types return an empty string.
+	 *
+	 * @param array $rule Rule.
+	 * @return string
+	 */
+	public static function rule_run_url( $rule ) {
+		$state = array(
+			'task'      => 'rules',
+			'image'     => 0,
+			'images'    => array(),
+			'old'       => array(),
+			'opts'      => array(),
+			'filters'   => array(),
+			'types_set' => false,
+			'types'     => array(),
+			'cat'       => 0,
+			'tag'       => 0,
+		);
+		if ( 'tax:category' === $rule['type'] ) {
+			$state['filters'] = array( 'category' );
+			$state['cat']     = (int) $rule['value'];
+		} elseif ( 'tax:post_tag' === $rule['type'] ) {
+			$state['filters'] = array( 'tag' );
+			$state['tag']     = (int) $rule['value'];
+		} elseif ( 'post_type' === $rule['type'] ) {
+			$state['filters']   = array( 'types' );
+			$state['types_set'] = true;
+			$state['types']     = array( (string) $rule['value'] );
+		} else {
+			return '';
+		}
+		return self::review_url( $state );
 	}
 
 	/**
@@ -139,6 +215,31 @@ final class QP_IFI_Bulk {
 		}
 		self::$step  = $step;
 		self::$state = self::read_state();
+
+		if ( 'save_task' === $step ) {
+			$name  = self::req( 'qpifi_task_name' );
+			$name  = is_string( $name ) ? sanitize_text_field( $name ) : '';
+			$tasks = QP_IFI_Options::saved_tasks();
+			if ( null === self::problem( self::$state ) && 'orphans' !== self::$state['task'] ) {
+				$tasks[ strtolower( wp_generate_password( 10, false ) ) ] = array(
+					'name'    => '' !== $name ? $name : self::tasks()[ self::$state['task'] ][0],
+					'state'   => self::$state,
+					'created' => time(),
+				);
+				QP_IFI_Options::save_tasks( $tasks );
+			}
+			wp_safe_redirect( QP_IFI_Admin::url( 'bulk', array( 'qpifi_notice' => 'task_saved' ) ) );
+			exit;
+		}
+		if ( 'delete_task' === $step ) {
+			$id    = self::req( 'qpifi_task_id' );
+			$id    = is_string( $id ) ? sanitize_key( $id ) : '';
+			$tasks = QP_IFI_Options::saved_tasks();
+			unset( $tasks[ $id ] );
+			QP_IFI_Options::save_tasks( $tasks );
+			wp_safe_redirect( QP_IFI_Admin::url( 'bulk', array( 'qpifi_notice' => 'task_deleted' ) ) );
+			exit;
+		}
 	}
 
 	/**
@@ -308,6 +409,12 @@ final class QP_IFI_Bulk {
 				);
 			}
 		}
+		if ( 'rules' === $state['task'] ) {
+			$presets = QP_IFI_Options::presets();
+			if ( ! $presets['rules'] && ! $presets['first_image'] ) {
+				return array( __( 'No rules yet', 'quintaphon-featured-image-autopilot' ), __( 'Apply your rules needs at least one rule or the first image switch on Automated Presets.', 'quintaphon-featured-image-autopilot' ), __( 'Add rules on Automated Presets, then come back.', 'quintaphon-featured-image-autopilot' ) );
+			}
+		}
 		if ( 'random' === $state['task'] && ! array_filter( $state['images'], array( 'QP_IFI_Options', 'is_image' ) ) ) {
 			return array( __( 'No image selected', 'quintaphon-featured-image-autopilot' ), __( 'Random spread needs at least one image, and none was chosen.', 'quintaphon-featured-image-autopilot' ), __( 'Start again and choose images from the media library.', 'quintaphon-featured-image-autopilot' ) );
 		}
@@ -350,8 +457,9 @@ final class QP_IFI_Bulk {
 			'review'        => 4,
 			'done'          => 5,
 			'orphans_apply' => 5,
+			'undo'          => 5,
 		);
-		$problem = 'done' === $step ? null : self::problem( $state );
+		$problem = in_array( $step, array( 'done', 'undo' ), true ) ? null : self::problem( $state );
 		if ( $problem ) {
 			self::out( self::tracker( $index[ $step ] ) . self::screen_error( $problem ) );
 			QP_IFI_Admin::close();
@@ -382,6 +490,9 @@ final class QP_IFI_Bulk {
 				break;
 			case 'orphans_apply':
 				$html = self::screen_orphans_apply();
+				break;
+			case 'undo':
+				$html = self::screen_undo();
 				break;
 			default:
 				$html = self::screen_done();
@@ -541,7 +652,16 @@ final class QP_IFI_Bulk {
 		if ( ! current_theme_supports( 'post-thumbnails' ) ) {
 			$html .= QP_IFI_UI::callout( 'warn', __( 'Your theme does not show featured images', 'quintaphon-featured-image-autopilot' ), esc_html__( 'You can still set images here. They show as soon as you use a theme that supports featured images.', 'quintaphon-featured-image-autopilot' ) );
 		}
-		$html .= QP_IFI_UI::callout( 'info', __( 'Make a backup first', 'quintaphon-featured-image-autopilot' ), esc_html__( 'Bulk changes write straight to the database and cannot be undone automatically. A fresh database backup is your safety net.', 'quintaphon-featured-image-autopilot' ) );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+		$notice = isset( $_GET['qpifi_notice'] ) ? sanitize_key( wp_unslash( $_GET['qpifi_notice'] ) ) : '';
+		if ( 'task_saved' === $notice ) {
+			$html .= QP_IFI_UI::callout( 'ok', __( 'Task saved', 'quintaphon-featured-image-autopilot' ), esc_html__( 'Run it again any time from Saved tasks below.', 'quintaphon-featured-image-autopilot' ) );
+		} elseif ( 'task_deleted' === $notice ) {
+			$html .= QP_IFI_UI::callout( 'ok', __( 'Saved task deleted', 'quintaphon-featured-image-autopilot' ) );
+		}
+		$html .= self::undo_card();
+		$html .= QP_IFI_UI::callout( 'info', __( 'Make a backup first', 'quintaphon-featured-image-autopilot' ), esc_html__( 'Bulk changes write straight to the database. The last run can be undone from this page, but a fresh database backup is still your safety net.', 'quintaphon-featured-image-autopilot' ) );
+		$html .= self::saved_tasks_card();
 
 		$html .= self::form_open( 'scope', 'qpifi-task-form' );
 		$html .= '<input type="hidden" name="qpifi_image" id="qpifi-image" value="' . esc_attr( $image ? (string) $image : '' ) . '">';
@@ -573,6 +693,10 @@ final class QP_IFI_Bulk {
 		$html .= '<p class="qpifi-help">' . esc_html__( 'Hold Ctrl (or Cmd on a Mac) to pick several images in the media window.', 'quintaphon-featured-image-autopilot' ) . '</p><div class="qpifi-mini-grid" id="qpifi-images-preview">' . self::mini_grid( $images ) . '</div></div></div></section>';
 
 		// Group 3.
+		$html .= '<section class="qpifi-panel">' . self::group_head( 'bolt', __( 'From your rules', 'quintaphon-featured-image-autopilot' ), __( 'Use the rules on Automated Presets for posts that already exist.', 'quintaphon-featured-image-autopilot' ) );
+		$html .= '<div class="qpifi-options">' . self::task_card( 'rules', $current, 'bolt' ) . '</div></section>';
+
+		// Group 4.
 		$html .= '<section class="qpifi-panel">' . self::group_head( 'trash', __( 'No image needed', 'quintaphon-featured-image-autopilot' ), __( 'Tasks that only remove featured images.', 'quintaphon-featured-image-autopilot' ) );
 		$html .= '<div class="qpifi-options">' . self::task_card( 'remove_all', $current, 'trash' ) . self::task_card( 'orphans', $current, 'alert' ) . '</div></section>';
 
@@ -601,35 +725,40 @@ final class QP_IFI_Bulk {
 				'qpifi_images' => implode( ',', $state['images'] ),
 			)
 		);
+		$icons  = array(
+			'set'        => 'plus',
+			'replace'    => 'swap',
+			'remove'     => 'minus',
+			'random'     => 'gallery',
+			'remove_all' => 'trash',
+			'orphans'    => 'alert',
+			'rules'      => 'bolt',
+		);
+		$edit   = function ( $label ) use ( $change ) {
+			return '<a class="qpifi-summary-change" href="' . esc_url( $change ) . '">' . QP_IFI_UI::icon( 'pencil', 13 ) . '<span>' . esc_html( $label ) . '</span></a>';
+		};
 		$html   = '<div class="qpifi-summary">';
 		if ( $state['image'] ) {
-			$html .= '<div class="qpifi-summary-part"><span class="qpifi-summary-label">' . esc_html__( 'Image', 'quintaphon-featured-image-autopilot' ) . '</span><div class="qpifi-summary-image">' . QP_IFI_UI::thumb( $state['image'] ) . '<div><strong>' . esc_html( get_the_title( $state['image'] ) ) . '</strong>' . QP_IFI_UI::button(
-				__( 'Change Image', 'quintaphon-featured-image-autopilot' ),
-				array(
-					'href'  => $change,
-					'class' => 'sm',
-				)
-			) . '</div></div></div>';
+			$meta  = wp_get_attachment_metadata( $state['image'] );
+			$size  = ( is_array( $meta ) && ! empty( $meta['width'] ) && ! empty( $meta['height'] ) ) ? sprintf( '%d &times; %d px', (int) $meta['width'], (int) $meta['height'] ) : esc_html__( 'Chosen image', 'quintaphon-featured-image-autopilot' );
+			$html .= '<div class="qpifi-summary-part"><div class="qpifi-summary-head"><span class="qpifi-summary-label">' . esc_html__( 'Image', 'quintaphon-featured-image-autopilot' ) . '</span>' . $edit( __( 'Change', 'quintaphon-featured-image-autopilot' ) ) . '</div>';
+			$html .= '<div class="qpifi-summary-body">' . QP_IFI_UI::thumb( $state['image'] ) . '<div class="qpifi-summary-text"><strong title="' . esc_attr( get_the_title( $state['image'] ) ) . '">' . esc_html( get_the_title( $state['image'] ) ) . '</strong><small>' . $size . '</small></div></div></div>';
 		} elseif ( $state['images'] ) {
-			$html .= '<div class="qpifi-summary-part"><span class="qpifi-summary-label">' . esc_html__( 'Images', 'quintaphon-featured-image-autopilot' ) . '</span><div class="qpifi-mini-grid">' . self::mini_grid( array_slice( $state['images'], 0, 24 ) ) . '</div>' . QP_IFI_UI::button(
-				__( 'Change Images', 'quintaphon-featured-image-autopilot' ),
-				array(
-					'href'  => $change,
-					'class' => 'sm',
+			$html .= '<div class="qpifi-summary-part"><div class="qpifi-summary-head"><span class="qpifi-summary-label">' . esc_html(
+				sprintf(
+					/* translators: %s: number of images. */
+					_n( '%s image', '%s images', count( $state['images'] ), 'quintaphon-featured-image-autopilot' ),
+					number_format_i18n( count( $state['images'] ) )
 				)
-			) . '</div>';
+			) . '</span>' . $edit( __( 'Change', 'quintaphon-featured-image-autopilot' ) ) . '</div>';
+			$html .= '<div class="qpifi-mini-grid">' . self::mini_grid( array_slice( $state['images'], 0, 24 ) ) . '</div></div>';
 		}
-		$html .= '<div class="qpifi-summary-part"><span class="qpifi-summary-label">' . esc_html__( 'Task', 'quintaphon-featured-image-autopilot' ) . '</span><strong>' . esc_html( $tasks[ $state['task'] ][0] ) . '</strong>' . QP_IFI_UI::button(
-			__( 'Change Action', 'quintaphon-featured-image-autopilot' ),
-			array(
-				'href'  => $change,
-				'class' => 'sm',
-			)
-		) . '</div>';
+		$html .= '<div class="qpifi-summary-part"><div class="qpifi-summary-head"><span class="qpifi-summary-label">' . esc_html__( 'Task', 'quintaphon-featured-image-autopilot' ) . '</span>' . $edit( __( 'Change', 'quintaphon-featured-image-autopilot' ) ) . '</div>';
+		$html .= '<div class="qpifi-summary-body"><span class="qpifi-summary-icon">' . QP_IFI_UI::icon( isset( $icons[ $state['task'] ] ) ? $icons[ $state['task'] ] : 'bolt', 18 ) . '</span><div class="qpifi-summary-text"><strong>' . esc_html( $tasks[ $state['task'] ][0] ) . '</strong><small>' . esc_html( $tasks[ $state['task'] ][1] ) . '</small></div></div></div>';
 
 		if ( $step >= 3 && 'replace' !== $state['task'] ) {
 			if ( in_array( $state['task'], array( 'set', 'random' ), true ) ) {
-				$html .= '<div class="qpifi-summary-part"><span class="qpifi-summary-label">' . esc_html__( 'Options', 'quintaphon-featured-image-autopilot' ) . '</span>';
+				$html .= '<div class="qpifi-summary-part"><div class="qpifi-summary-head"><span class="qpifi-summary-label">' . esc_html__( 'Options', 'quintaphon-featured-image-autopilot' ) . '</span></div>';
 				if ( $state['opts'] ) {
 					$html .= '<ul class="qpifi-checklist">';
 					foreach ( $state['opts'] as $opt ) {
@@ -641,7 +770,7 @@ final class QP_IFI_Bulk {
 				}
 				$html .= '</div>';
 			}
-			$html .= '<div class="qpifi-summary-part"><span class="qpifi-summary-label">' . esc_html__( 'Filters', 'quintaphon-featured-image-autopilot' ) . '</span>';
+			$html .= '<div class="qpifi-summary-part"><div class="qpifi-summary-head"><span class="qpifi-summary-label">' . esc_html__( 'Filters', 'quintaphon-featured-image-autopilot' ) . '</span></div>';
 			$lines = self::filter_lines( $state, $step >= 4 );
 			if ( $lines ) {
 				$html .= '<ul class="qpifi-checklist">';
@@ -920,6 +1049,9 @@ final class QP_IFI_Bulk {
 		$overwrite  = in_array( 'overwrite', $state['opts'], true );
 		$fills      = in_array( $task, array( 'set', 'random' ), true );
 
+		if ( 'rules' === $task ) {
+			return self::build_rules_job( $state );
+		}
 		$listed = self::match_ids( $state, $fills && $only_empty );
 		if ( $fills && ! $only_empty && ! $overwrite && $listed ) {
 			$empty  = array_flip( self::match_ids( $state, true ) );
@@ -957,6 +1089,60 @@ final class QP_IFI_Bulk {
 			'unchanged' => 0,
 			'skipped'   => 0,
 			'sample'    => array(),
+			'undoable'  => true,
+			'before'    => array(),
+		);
+		set_transient( QP_IFI_Options::JOB . get_current_user_id(), $job, DAY_IN_SECONDS );
+		return $job;
+	}
+
+	/**
+	 * Job for "Apply your rules": each post gets what its rules pick now.
+	 *
+	 * @param array $state State.
+	 * @return array Job.
+	 */
+	private static function build_rules_job( $state ) {
+		$presets = QP_IFI_Options::presets();
+		$listed  = self::match_ids( $state, ! $presets['overwrite'] );
+		$items   = array();
+		foreach ( array_chunk( $listed, 200 ) as $chunk ) {
+			$posts = get_posts(
+				array(
+					'post__in'         => $chunk,
+					'post_type'        => 'any',
+					'post_status'      => 'any',
+					'posts_per_page'   => count( $chunk ),
+					'no_found_rows'    => true,
+					'suppress_filters' => false,
+				)
+			);
+			foreach ( $posts as $post ) {
+				$image = QP_IFI_Auto::pick( $post, $presets );
+				if ( $image && (int) get_post_meta( $post->ID, '_thumbnail_id', true ) !== $image ) {
+					$items[ $post->ID ] = $image;
+				}
+			}
+		}
+		$ordered = array();
+		foreach ( $listed as $id ) {
+			if ( isset( $items[ $id ] ) ) {
+				$ordered[ $id ] = $items[ $id ];
+			}
+		}
+		$job = array(
+			'task'      => 'rules',
+			'items'     => $ordered,
+			'listed'    => array_slice( $listed, 0, self::PREVIEW ),
+			'matched'   => count( $listed ),
+			'total'     => count( $ordered ),
+			'done'      => 0,
+			'updated'   => 0,
+			'unchanged' => 0,
+			'skipped'   => 0,
+			'sample'    => array(),
+			'undoable'  => true,
+			'before'    => array(),
 		);
 		set_transient( QP_IFI_Options::JOB . get_current_user_id(), $job, DAY_IN_SECONDS );
 		return $job;
@@ -1093,8 +1279,9 @@ final class QP_IFI_Bulk {
 				'remove'     => __( 'Remove the selected image from all listed items?', 'quintaphon-featured-image-autopilot' ),
 				'random'     => __( 'Spread the selected images over the listed items?', 'quintaphon-featured-image-autopilot' ),
 				'remove_all' => __( 'Remove the featured image from all listed items?', 'quintaphon-featured-image-autopilot' ),
+				'rules'      => __( 'Give the listed items the image your rules pick?', 'quintaphon-featured-image-autopilot' ),
 			);
-			$html     .= '<div class="qpifi-confirm-card">' . QP_IFI_UI::icon( 'shield', 24 ) . '<div class="qpifi-confirm-text"><h2>' . esc_html( $questions[ $state['task'] ] ) . '</h2><p>' . esc_html__( 'This writes to the database and cannot be undone automatically.', 'quintaphon-featured-image-autopilot' ) . '</p></div>';
+			$html     .= '<div class="qpifi-confirm-card">' . QP_IFI_UI::icon( 'shield', 24 ) . '<div class="qpifi-confirm-text"><h2>' . esc_html( $questions[ $state['task'] ] ) . '</h2><p>' . esc_html__( 'This writes to the database. You can undo this run afterwards from the Bulk Manager.', 'quintaphon-featured-image-autopilot' ) . '</p></div>';
 			$html     .= self::form_open( 'done' ) . self::hidden( $state ) . '<div class="qpifi-confirm-actions">' . QP_IFI_UI::button(
 				__( 'Apply now', 'quintaphon-featured-image-autopilot' ),
 				array(
@@ -1103,9 +1290,12 @@ final class QP_IFI_Bulk {
 					'class' => 'primary',
 				)
 			) . '<a class="qpifi-cancel" href="' . esc_url( QP_IFI_Admin::url( 'bulk' ) ) . '">' . esc_html__( 'Cancel', 'quintaphon-featured-image-autopilot' ) . '</a></div></form></div>';
+		} elseif ( 'rules' === $state['task'] ) {
+			$html .= QP_IFI_UI::callout( 'info', __( 'Nothing to change', 'quintaphon-featured-image-autopilot' ), esc_html__( 'Your rules pick no new image for any of the listed posts. Add rules for their categories or tags, or check one post with Test a post on the Rule Helper.', 'quintaphon-featured-image-autopilot' ) );
 		} else {
 			$html .= QP_IFI_UI::callout( 'info', __( 'Nothing to change', 'quintaphon-featured-image-autopilot' ), esc_html__( 'Every listed post already has a featured image, so nothing would change. Tick "Overwrite" on the Scope step to replace them.', 'quintaphon-featured-image-autopilot' ) );
 		}
+		$html .= self::save_task_form( $state );
 
 		if ( $state['filters'] ) {
 			$html .= '<h2 class="qpifi-section-title">' . esc_html__( 'Adjust filters', 'quintaphon-featured-image-autopilot' ) . '</h2>' . self::filters_form( $state );
@@ -1203,7 +1393,7 @@ final class QP_IFI_Bulk {
 			$ids[] = (int) $row[0];
 		}
 		self::prime( $ids );
-		$html .= '<div class="qpifi-card"><div class="qpifi-table-wrap"><table class="qpifi-table qpifi-results"><thead><tr><th class="qpifi-col-num">#</th><th>' . esc_html__( 'Post', 'quintaphon-featured-image-autopilot' ) . '</th><th>' . esc_html__( 'Featured image now', 'quintaphon-featured-image-autopilot' ) . '</th></tr></thead><tbody>';
+		$html .= '<div class="qpifi-card"><div class="qpifi-table-wrap"><table class="qpifi-table qpifi-results"><thead><tr><th class="qpifi-col-num">#</th><th>' . esc_html__( 'Post and its featured image now', 'quintaphon-featured-image-autopilot' ) . '</th><th class="qpifi-col-state">' . esc_html__( 'Result', 'quintaphon-featured-image-autopilot' ) . '</th></tr></thead><tbody>';
 		foreach ( $job['sample'] as $i => $row ) {
 			$post = get_post( (int) $row[0] );
 			if ( ! $post ) {
@@ -1217,10 +1407,22 @@ final class QP_IFI_Bulk {
 			} else {
 				$line = '<span class="qpifi-result is-unchanged">' . QP_IFI_UI::icon( 'minus', 14 ) . esc_html__( 'unchanged', 'quintaphon-featured-image-autopilot' ) . '</span>';
 			}
-			$html .= '<tr class="' . ( 'updated' === $state ? '' : 'is-faded' ) . '"><td class="qpifi-col-num">' . esc_html( number_format_i18n( $i + 1 ) ) . '</td><td>' . self::title_link( $post ) . '<div>' . $line . '</div></td><td>' . QP_IFI_UI::thumb( (int) get_post_meta( $post->ID, '_thumbnail_id', true ), __( 'No image', 'quintaphon-featured-image-autopilot' ) ) . '</td></tr>';
+			$type  = get_post_type_object( $post->post_type );
+			$meta  = ( $type ? $type->labels->singular_name . ' · ' : '' ) . get_the_date( '', $post );
+			$html .= '<tr class="' . ( 'updated' === $state ? '' : 'is-faded' ) . '"><td class="qpifi-col-num">' . esc_html( number_format_i18n( $i + 1 ) ) . '</td><td><div class="qpifi-result-post">' . QP_IFI_UI::thumb( (int) get_post_meta( $post->ID, '_thumbnail_id', true ), __( 'No image', 'quintaphon-featured-image-autopilot' ) ) . '<div class="qpifi-result-text">' . self::title_link( $post ) . '<small>' . esc_html( $meta ) . '</small></div></div></td><td class="qpifi-col-state">' . $line . '</td></tr>';
 		}
 		$html .= '</tbody></table></div></div>';
-		$html .= '<div class="qpifi-actions-row">' . QP_IFI_UI::button(
+		$undo = '';
+		if ( ! empty( $job['undoable'] ) && ! empty( $job['before'] ) ) {
+			$undo = self::form_open( 'undo' ) . QP_IFI_UI::button(
+				__( 'Undo this run', 'quintaphon-featured-image-autopilot' ),
+				array(
+					'type' => 'submit',
+					'icon' => 'refresh',
+				)
+			) . '</form>';
+		}
+		$html .= '<div class="qpifi-actions-row">' . $undo . QP_IFI_UI::button(
 			__( 'Start another run', 'quintaphon-featured-image-autopilot' ),
 			array(
 				'href'  => QP_IFI_Admin::url( 'bulk' ),
@@ -1265,10 +1467,16 @@ final class QP_IFI_Bulk {
 			$target  = (int) $target;
 			if ( ! get_post( $post_id ) || ! current_user_can( 'edit_post', $post_id ) ) {
 				$result = 'skipped';
-			} elseif ( $target > 0 ) {
-				$result = (int) get_post_meta( $post_id, '_thumbnail_id', true ) !== $target && set_post_thumbnail( $post_id, $target ) ? 'updated' : 'unchanged';
 			} else {
-				$result = '' !== (string) get_post_meta( $post_id, '_thumbnail_id', true ) && delete_post_thumbnail( $post_id ) ? 'updated' : 'unchanged';
+				$before = (int) get_post_meta( $post_id, '_thumbnail_id', true );
+				if ( $target > 0 ) {
+					$result = $before !== $target && set_post_thumbnail( $post_id, $target ) ? 'updated' : 'unchanged';
+				} else {
+					$result = '' !== (string) get_post_meta( $post_id, '_thumbnail_id', true ) && delete_post_thumbnail( $post_id ) ? 'updated' : 'unchanged';
+				}
+				if ( 'updated' === $result && ! empty( $job['undoable'] ) ) {
+					$job['before'][ $post_id ] = $before;
+				}
 			}
 			++$job[ $result ];
 			++$job['done'];
@@ -1286,11 +1494,195 @@ final class QP_IFI_Bulk {
 		);
 		if ( $finished ) {
 			delete_transient( $key );
+			if ( ! empty( $job['undoable'] ) && ! empty( $job['before'] ) ) {
+				update_user_meta(
+					get_current_user_id(),
+					QP_IFI_Options::UNDO_META,
+					array(
+						'task'  => (string) $job['task'],
+						'time'  => time(),
+						'items' => $job['before'],
+					)
+				);
+			}
 			$response['html'] = self::results_html( $job );
 		} else {
 			set_transient( $key, $job, DAY_IN_SECONDS );
 		}
 		wp_send_json_success( $response );
+	}
+
+	/* ------------------------------------------------------------------
+	 * Undo and saved tasks
+	 * ------------------------------------------------------------------ */
+
+	/**
+	 * What the last run of the current user changed, or null.
+	 *
+	 * @return array|null
+	 */
+	private static function last_run() {
+		$undo = get_user_meta( get_current_user_id(), QP_IFI_Options::UNDO_META, true );
+		return is_array( $undo ) && ! empty( $undo['items'] ) ? $undo : null;
+	}
+
+	/**
+	 * Card on the Task step that offers to undo the last run.
+	 *
+	 * @return string
+	 */
+	private static function undo_card() {
+		$undo = self::last_run();
+		if ( ! $undo ) {
+			return '';
+		}
+		$tasks = self::tasks();
+		$count = count( $undo['items'] );
+		$label = isset( $tasks[ $undo['task'] ] ) ? $tasks[ $undo['task'] ][0] : '';
+		$text  = sprintf(
+			/* translators: 1: task name, 2: number of posts, 3: date and time. */
+			_n( '%1$s changed %2$s post on %3$s.', '%1$s changed %2$s posts on %3$s.', $count, 'quintaphon-featured-image-autopilot' ),
+			$label,
+			number_format_i18n( $count ),
+			wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) $undo['time'] )
+		);
+		return '<div class="qpifi-confirm-card qpifi-undo-card">' . QP_IFI_UI::icon( 'refresh', 22 ) . '<div class="qpifi-confirm-text"><h2>' . esc_html__( 'Undo your last run', 'quintaphon-featured-image-autopilot' ) . '</h2><p>' . esc_html( $text . ' ' . __( 'Undo puts back the featured images those posts had before.', 'quintaphon-featured-image-autopilot' ) ) . '</p></div>'
+			. self::form_open( 'undo' ) . QP_IFI_UI::button(
+				__( 'Undo last run', 'quintaphon-featured-image-autopilot' ),
+				array(
+					'type' => 'submit',
+					'icon' => 'refresh',
+				)
+			) . '</form></div>';
+	}
+
+	/**
+	 * Undo step: turn the saved before-values into a job and run it.
+	 *
+	 * @return string
+	 */
+	private static function screen_undo() {
+		$undo = self::last_run();
+		if ( ! $undo ) {
+			return self::tracker( 5, true ) . QP_IFI_UI::callout( 'info', __( 'Nothing to undo', 'quintaphon-featured-image-autopilot' ), esc_html__( 'The last run was already undone, or no run has finished yet.', 'quintaphon-featured-image-autopilot' ) ) . '<p>' . self::restart() . '</p>';
+		}
+		$items = array();
+		foreach ( $undo['items'] as $post_id => $image ) {
+			$items[ (int) $post_id ] = (int) $image;
+		}
+		$job = array(
+			'task'      => 'undo',
+			'items'     => $items,
+			'listed'    => array(),
+			'matched'   => count( $items ),
+			'total'     => count( $items ),
+			'done'      => 0,
+			'updated'   => 0,
+			'unchanged' => 0,
+			'skipped'   => 0,
+			'sample'    => array(),
+			'undoable'  => false,
+			'before'    => array(),
+		);
+		set_transient( QP_IFI_Options::JOB . get_current_user_id(), $job, DAY_IN_SECONDS );
+		delete_user_meta( get_current_user_id(), QP_IFI_Options::UNDO_META );
+		return self::screen_done();
+	}
+
+	/**
+	 * Short description of a saved state.
+	 *
+	 * @param array $state State.
+	 * @return string
+	 */
+	private static function state_line( $state ) {
+		$tasks = self::tasks();
+		$parts = array( isset( $tasks[ $state['task'] ] ) ? $tasks[ $state['task'] ][0] : $state['task'] );
+		if ( in_array( 'only_empty', $state['opts'], true ) ) {
+			$parts[] = __( 'only empty', 'quintaphon-featured-image-autopilot' );
+		}
+		if ( in_array( 'overwrite', $state['opts'], true ) ) {
+			$parts[] = __( 'overwrite', 'quintaphon-featured-image-autopilot' );
+		}
+		foreach ( self::filter_lines( $state, true ) as $line ) {
+			$parts[] = $line;
+		}
+		return implode( ' · ', $parts );
+	}
+
+	/**
+	 * Saved tasks on the Task step.
+	 *
+	 * @return string
+	 */
+	private static function saved_tasks_card() {
+		$tasks = QP_IFI_Options::saved_tasks();
+		if ( ! $tasks ) {
+			return '';
+		}
+		$html = '<section class="qpifi-panel qpifi-saved-tasks">' . self::group_head( 'clipboard', __( 'Saved tasks', 'quintaphon-featured-image-autopilot' ), __( 'Run a task you saved before. It opens on the Review step, so you see the posts before anything changes.', 'quintaphon-featured-image-autopilot' ) );
+		$html .= '<ul class="qpifi-task-list">';
+		foreach ( $tasks as $id => $task ) {
+			if ( empty( $task['state'] ) || ! is_array( $task['state'] ) ) {
+				continue;
+			}
+			$state  = wp_parse_args(
+				$task['state'],
+				array(
+					'task'      => '',
+					'image'     => 0,
+					'images'    => array(),
+					'old'       => array(),
+					'opts'      => array(),
+					'filters'   => array(),
+					'types_set' => false,
+					'types'     => array(),
+					'cat'       => 0,
+					'tag'       => 0,
+				)
+			);
+			$thumb  = $state['image'] ? $state['image'] : ( $state['images'] ? $state['images'][0] : 0 );
+			$delete = wp_nonce_url(
+				QP_IFI_Admin::url(
+					'bulk',
+					array(
+						'qpifi_step'    => 'delete_task',
+						'qpifi_task_id' => $id,
+					)
+				),
+				'qpifi_bulk_delete_task'
+			);
+			$html  .= '<li class="qpifi-task-item"><span class="qpifi-task-thumb">' . ( $thumb && QP_IFI_Options::is_image( $thumb ) ? self::mini_grid( array( $thumb ) ) : QP_IFI_UI::icon( 'wand', 18 ) ) . '</span>';
+			$html  .= '<span class="qpifi-task-text"><strong>' . esc_html( (string) $task['name'] ) . '</strong><small>' . esc_html( self::state_line( $state ) ) . '</small></span>';
+			$html  .= '<span class="qpifi-task-actions">' . QP_IFI_UI::button(
+				__( 'Run', 'quintaphon-featured-image-autopilot' ),
+				array(
+					'href'  => self::review_url( $state ),
+					'icon'  => 'arrow-right',
+					'class' => 'sm',
+				)
+			) . '<a class="qpifi-icon-btn qpifi-rule-delete" href="' . esc_url( $delete ) . '" title="' . esc_attr__( 'Delete saved task', 'quintaphon-featured-image-autopilot' ) . '" aria-label="' . esc_attr__( 'Delete saved task', 'quintaphon-featured-image-autopilot' ) . '" data-qpifi-confirm="' . esc_attr__( 'Delete this saved task?', 'quintaphon-featured-image-autopilot' ) . '" data-qpifi-text="' . esc_attr__( 'Only the saved task goes away. Featured images are not touched.', 'quintaphon-featured-image-autopilot' ) . '" data-qpifi-ok="' . esc_attr__( 'Delete', 'quintaphon-featured-image-autopilot' ) . '" data-qpifi-danger="1">' . QP_IFI_UI::icon( 'trash' ) . '</a></span></li>';
+		}
+		return $html . '</ul></section>';
+	}
+
+	/**
+	 * "Save this task" form under the review.
+	 *
+	 * @param array $state State.
+	 * @return string
+	 */
+	private static function save_task_form( $state ) {
+		$tasks = self::tasks();
+		return '<section class="qpifi-panel qpifi-save-task">' . self::group_head( 'clipboard', __( 'Save this task', 'quintaphon-featured-image-autopilot' ), __( 'Keep these choices to run them again later in one click.', 'quintaphon-featured-image-autopilot' ) )
+			. self::form_open( 'save_task' ) . self::hidden( $state ) . '<div class="qpifi-inline-form"><input type="text" class="qpifi-input" name="qpifi_task_name" maxlength="80" placeholder="' . esc_attr( $tasks[ $state['task'] ][0] ) . '" aria-label="' . esc_attr__( 'Name of the saved task', 'quintaphon-featured-image-autopilot' ) . '">'
+			. QP_IFI_UI::button(
+				__( 'Save task', 'quintaphon-featured-image-autopilot' ),
+				array(
+					'type' => 'submit',
+					'icon' => 'check',
+				)
+			) . '</div></form></section>';
 	}
 
 	/* ------------------------------------------------------------------

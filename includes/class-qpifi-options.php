@@ -2,7 +2,7 @@
 /**
  * Stored settings and presets: names, shapes, defaults and helpers.
  *
- * @package FeaturedImageAutopilot
+ * @package Thumbrule
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -32,6 +32,15 @@ final class QP_IFI_Options {
 
 	/** Transient prefix: bulk job, one per user. */
 	const JOB = 'qpifi_job_';
+
+	/** Option: saved Bulk Manager tasks. */
+	const SAVED_TASKS = 'qpifi_saved_tasks';
+
+	/** User meta: what the last bulk run changed, for Undo. */
+	const UNDO_META = 'qpifi_undo';
+
+	/** Post meta on images made by the fallback image feature. */
+	const GENERATED_META = '_qpifi_generated';
 
 	/** Object cache group. */
 	const CACHE_GROUP = 'qpifi';
@@ -219,6 +228,9 @@ final class QP_IFI_Options {
 			'first_image'       => false,
 			'first_image_types' => array(),
 			'overwrite'         => false,
+			'fallback'          => false,
+			'fallback_bg'       => '#364058',
+			'fallback_fg'       => '#ffffff',
 			'rules'             => array(),
 		);
 	}
@@ -256,6 +268,13 @@ final class QP_IFI_Options {
 
 		$out['first_image'] = ! empty( $in['first_image'] );
 		$out['overwrite']   = ! empty( $in['overwrite'] );
+		$out['fallback']    = ! empty( $in['fallback'] );
+		foreach ( array( 'fallback_bg', 'fallback_fg' ) as $key ) {
+			$color = isset( $in[ $key ] ) ? sanitize_hex_color( (string) $in[ $key ] ) : '';
+			if ( $color ) {
+				$out[ $key ] = strtolower( $color );
+			}
+		}
 		if ( isset( $in['first_image_types'] ) && is_array( $in['first_image_types'] ) ) {
 			foreach ( $in['first_image_types'] as $slug ) {
 				$slug = sanitize_key( (string) $slug );
@@ -390,6 +409,29 @@ final class QP_IFI_Options {
 	 */
 	public static function has_valid_thumbnail( $post_id ) {
 		return self::attachment_exists( (int) get_post_meta( $post_id, '_thumbnail_id', true ) );
+	}
+
+	/**
+	 * Saved Bulk Manager tasks.
+	 *
+	 * @return array ID => array( name, state, created ).
+	 */
+	public static function saved_tasks() {
+		$saved = get_option( self::SAVED_TASKS, array() );
+		return is_array( $saved ) ? $saved : array();
+	}
+
+	/**
+	 * Store the saved Bulk Manager tasks.
+	 *
+	 * @param array $tasks Tasks.
+	 */
+	public static function save_tasks( $tasks ) {
+		if ( $tasks ) {
+			update_option( self::SAVED_TASKS, $tasks, false );
+		} else {
+			delete_option( self::SAVED_TASKS );
+		}
 	}
 
 	/**
